@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Satellite GIF Viewer</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #0d1117;
+      color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    header {
+      padding: 12px 20px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-shrink: 0;
+    }
+
+    header h1 {
+      font-size: 15px;
+      font-weight: 600;
+      color: #c9d1d9;
+      letter-spacing: 0.3px;
+    }
+
+    #file-label {
+      cursor: pointer;
+      padding: 5px 14px;
+      background: #21262d;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      font-size: 13px;
+      color: #c9d1d9;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    #file-label:hover { background: #30363d; border-color: #8b949e; }
+    #file-input { display: none; }
+
+    #filename {
+      font-size: 13px;
+      color: #8b949e;
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #canvas-container {
+      flex: 1;
+      overflow: hidden;
+      position: relative;
+      cursor: grab;
+    }
+    #canvas-container.dragging { cursor: grabbing; }
+
+    canvas {
+      display: block;
+      position: absolute;
+      image-rendering: auto;
+    }
+    canvas.sharp {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    #drop-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: #8b949e;
+      pointer-events: none;
+    }
+    #drop-overlay svg { opacity: 0.4; }
+    #drop-overlay p { font-size: 15px; }
+    #drop-overlay small { font-size: 12px; opacity: 0.7; }
+
+    #controls {
+      padding: 10px 20px;
+      background: #161b22;
+      border-top: 1px solid #30363d;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    button {
+      background: #21262d;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      color: #c9d1d9;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover:not(:disabled) { background: #30363d; border-color: #8b949e; }
+    button:disabled { opacity: 0.35; cursor: default; }
+
+    #btn-play { width: 40px; height: 36px; font-size: 16px; }
+    #btn-prev, #btn-next { width: 32px; height: 36px; font-size: 14px; }
+    .zoom-btn { width: 32px; height: 36px; font-size: 18px; font-weight: 300; }
+    #btn-reset-zoom { padding: 0 10px; height: 36px; font-size: 12px; }
+    #btn-rendering  { padding: 0 10px; height: 36px; font-size: 12px; }
+    #btn-rendering.sharp { border-color: #58a6ff; color: #58a6ff; }
+
+    #progress-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    #scrubber {
+      width: 100%;
+      height: 4px;
+      -webkit-appearance: none;
+      appearance: none;
+      background: #30363d;
+      border-radius: 2px;
+      outline: none;
+      cursor: pointer;
+    }
+    #scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #58a6ff;
+      cursor: pointer;
+      margin-top: -5px;
+    }
+    #scrubber::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 2px;
+    }
+
+    #frame-info {
+      font-size: 11px;
+      color: #8b949e;
+      text-align: right;
+    }
+
+    #zoom-info {
+      font-size: 12px;
+      color: #8b949e;
+      min-width: 48px;
+      text-align: center;
+    }
+
+    #speed-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: #8b949e;
+    }
+    #speed-wrap select {
+      background: #21262d;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      color: #c9d1d9;
+      padding: 4px 6px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* Active drop target */
+    body.drag-over #drop-overlay { color: #58a6ff; }
+    body.drag-over #drop-overlay svg { opacity: 0.8; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Satellite GIF Viewer</h1>
+    <label id="file-label" for="file-input">Open GIF</label>
+    <input type="file" id="file-input" accept=".gif,image/gif">
+    <span id="filename">No file loaded — open a GIF or drag and drop</span>
+  </header>
+
+  <div id="canvas-container">
+    <canvas id="canvas"></canvas>
+    <div id="drop-overlay">
+      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+        <rect x="3" y="3" width="18" height="18" rx="2"/>
+        <path d="M9 9h.01M15 9h.01M9 15h6"/>
+        <circle cx="9" cy="9" r=".5" fill="currentColor"/>
+        <circle cx="15" cy="9" r=".5" fill="currentColor"/>
+      </svg>
+      <p>Open a GIF to begin</p>
+      <small>Drag & drop also works</small>
+    </div>
+  </div>
+
+  <div id="controls">
+    <button id="btn-prev" title="Previous frame" disabled>&#8249;</button>
+    <button id="btn-play" title="Play / Pause" disabled>&#9654;</button>
+    <button id="btn-next" title="Next frame" disabled>&#8250;</button>
+
+    <div id="progress-wrap">
+      <input type="range" id="scrubber" min="0" value="0" disabled>
+      <div id="frame-info">— / —</div>
+    </div>
+
+    <div id="speed-wrap">
+      <span>Speed</span>
+      <select id="speed-select">
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+    </div>
+
+    <button class="zoom-btn" id="btn-zoom-out" title="Zoom out" disabled>−</button>
+    <span id="zoom-info">100%</span>
+    <button class="zoom-btn" id="btn-zoom-in" title="Zoom in" disabled>+</button>
+    <button id="btn-reset-zoom" title="Reset zoom &amp; pan" disabled>Reset</button>
+
+    <button id="btn-rendering" title="Toggle smooth / sharp rendering">Smooth</button>
+  </div>
+
+  <!-- gifuct-js for frame parsing -->
+  <script src="gifuct-js.bundle.js"></script>
+  <script>
+  (() => {
+    const canvas    = document.getElementById('canvas');
+    const ctx       = canvas.getContext('2d');
+    const container = document.getElementById('canvas-container');
+    const overlay   = document.getElementById('drop-overlay');
+    const fileInput = document.getElementById('file-input');
+    const filenameEl= document.getElementById('filename');
+
+    const btnPlay   = document.getElementById('btn-play');
+    const btnPrev   = document.getElementById('btn-prev');
+    const btnNext   = document.getElementById('btn-next');
+    const scrubber  = document.getElementById('scrubber');
+    const frameInfo = document.getElementById('frame-info');
+    const speedSel  = document.getElementById('speed-select');
+
+    const btnZoomIn    = document.getElementById('btn-zoom-in');
+    const btnZoomOut   = document.getElementById('btn-zoom-out');
+    const btnResetZoom = document.getElementById('btn-reset-zoom');
+    const zoomInfo     = document.getElementById('zoom-info');
+    const btnRendering = document.getElementById('btn-rendering');
+
+    // ── State ────────────────────────────────────────────────────────────────
+    let frames      = [];        // decoded frame objects
+    let frameData   = [];        // ImageData per frame (composited)
+    let frameIndex  = 0;
+    let playing     = false;
+    let rafId       = null;
+    let lastTime    = null;
+    let elapsed     = 0;
+
+    // Zoom/pan
+    let scale       = 1;
+    let panX        = 0;
+    let panY        = 0;
+    const ZOOM_STEP = 1.25;
+    const ZOOM_MIN  = 0.1;
+    const ZOOM_MAX  = 20;
+
+    // Drag
+    let dragging    = false;
+    let dragStart   = { x: 0, y: 0 };
+    let panStart    = { x: 0, y: 0 };
+
+    // Offscreen canvas for compositing
+    let offCanvas, offCtx;
+
+    // ── GIF loading ──────────────────────────────────────────────────────────
+    async function loadGif(buffer) {
+      const gif = gifuct.parseGIF(buffer);
+      frames = gifuct.decompressFrames(gif, true);
+      if (!frames.length) { alert('No frames found in this GIF.'); return; }
+
+      const w = frames[0].dims.width;
+      const h = frames[0].dims.height;
+
+      offCanvas = document.createElement('canvas');
+      offCanvas.width  = w;
+      offCanvas.height = h;
+      offCtx = offCanvas.getContext('2d');
+
+      // Pre-composite all frames
+      frameData = [];
+
+      // Temp canvas for blitting patches — drawImage respects alpha so
+      // transparent pixels don't overwrite the previous frame with black.
+      const tmpCanvas = document.createElement('canvas');
+      const tmpCtx    = tmpCanvas.getContext('2d');
+
+      // Fill background white (GIF background color approximation)
+      offCtx.fillStyle = '#ffffff';
+      offCtx.fillRect(0, 0, w, h);
+
+      // Track the state before each frame for disposal-type-3 (restore previous)
+      let prevFrameData = offCtx.getImageData(0, 0, w, h);
+
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+
+        // Save canvas state before drawing this frame (needed for disposal 3)
+        const savedState = offCtx.getImageData(0, 0, w, h);
+
+        // Draw patch via temp canvas so source-over compositing handles transparency
+        tmpCanvas.width  = f.dims.width;
+        tmpCanvas.height = f.dims.height;
+        const patch = new ImageData(new Uint8ClampedArray(f.patch), f.dims.width, f.dims.height);
+        tmpCtx.putImageData(patch, 0, 0);
+        offCtx.drawImage(tmpCanvas, f.dims.left, f.dims.top);
+
+        frameData.push(offCtx.getImageData(0, 0, w, h));
+
+        // Handle disposal for next frame
+        const disp = f.disposalType;
+        if (disp === 2) {
+          // Restore region to background (white)
+          offCtx.fillStyle = '#ffffff';
+          offCtx.fillRect(f.dims.left, f.dims.top, f.dims.width, f.dims.height);
+        } else if (disp === 3) {
+          // Restore to state before this frame was drawn
+          offCtx.putImageData(savedState, 0, 0);
+        }
+        // disposal 0 or 1: leave canvas as-is
+      }
+
+      canvas.width  = w;
+      canvas.height = h;
+
+      frameIndex = 0;
+      elapsed    = 0;
+      lastTime   = null;
+
+      fitToContainer();
+      drawFrame(frameIndex);
+      enableControls();
+      overlay.style.display = 'none';
+    }
+
+    function fitToContainer() {
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      const iw = canvas.width;
+      const ih = canvas.height;
+      scale = Math.min(cw / iw, ch / ih, 1);
+      panX  = (cw - iw * scale) / 2;
+      panY  = (ch - ih * scale) / 2;
+      applyTransform();
+    }
+
+    // ── Drawing ──────────────────────────────────────────────────────────────
+    function drawFrame(idx) {
+      ctx.putImageData(frameData[idx], 0, 0);
+      scrubber.value = idx;
+      frameInfo.textContent = `${idx + 1} / ${frames.length}`;
+    }
+
+    function applyTransform() {
+      canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+      canvas.style.transformOrigin = '0 0';
+      zoomInfo.textContent = `${Math.round(scale * 100)}%`;
+    }
+
+    // ── Animation loop ───────────────────────────────────────────────────────
+    function loop(ts) {
+      if (!playing) return;
+      if (lastTime === null) lastTime = ts;
+      const dt = ts - lastTime;
+      lastTime = ts;
+      elapsed += dt;
+
+      const speed     = parseFloat(speedSel.value);
+      const delay     = (frames[frameIndex].delay || 10) * 10 / speed; // centiseconds → ms
+
+      if (elapsed >= delay) {
+        elapsed -= delay;
+        frameIndex = (frameIndex + 1) % frames.length;
+        drawFrame(frameIndex);
+      }
+      rafId = requestAnimationFrame(loop);
+    }
+
+    function play() {
+      if (playing || !frames.length) return;
+      playing = true;
+      lastTime = null;
+      btnPlay.innerHTML = '&#9646;&#9646;';
+      rafId = requestAnimationFrame(loop);
+    }
+
+    function pause() {
+      playing = false;
+      btnPlay.innerHTML = '&#9654;';
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    }
+
+    // ── Controls ─────────────────────────────────────────────────────────────
+    function enableControls() {
+      [btnPlay, btnPrev, btnNext, scrubber, btnZoomIn, btnZoomOut, btnResetZoom]
+        .forEach(el => el.disabled = false);
+      scrubber.max = frames.length - 1;
+      scrubber.value = 0;
+      frameInfo.textContent = `1 / ${frames.length}`;
+    }
+
+    btnPlay.addEventListener('click', () => playing ? pause() : play());
+
+    btnPrev.addEventListener('click', () => {
+      pause();
+      frameIndex = (frameIndex - 1 + frames.length) % frames.length;
+      elapsed = 0;
+      drawFrame(frameIndex);
+    });
+
+    btnNext.addEventListener('click', () => {
+      pause();
+      frameIndex = (frameIndex + 1) % frames.length;
+      elapsed = 0;
+      drawFrame(frameIndex);
+    });
+
+    scrubber.addEventListener('input', () => {
+      pause();
+      frameIndex = parseInt(scrubber.value, 10);
+      elapsed = 0;
+      drawFrame(frameIndex);
+    });
+
+    // Resume after scrub on pointerup
+    scrubber.addEventListener('pointerup', () => {
+      // intentionally left to user — they choose to hit play again
+    });
+
+    // ── Zoom ─────────────────────────────────────────────────────────────────
+    function zoomAt(cx, cy, factor) {
+      const newScale = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, scale * factor));
+      const ratio    = newScale / scale;
+      panX = cx - ratio * (cx - panX);
+      panY = cy - ratio * (cy - panY);
+      scale = newScale;
+      applyTransform();
+    }
+
+    btnZoomIn.addEventListener('click',  () => {
+      const cx = container.clientWidth  / 2;
+      const cy = container.clientHeight / 2;
+      zoomAt(cx, cy, ZOOM_STEP);
+    });
+
+    btnZoomOut.addEventListener('click', () => {
+      const cx = container.clientWidth  / 2;
+      const cy = container.clientHeight / 2;
+      zoomAt(cx, cy, 1 / ZOOM_STEP);
+    });
+
+    btnResetZoom.addEventListener('click', fitToContainer);
+
+    // ── Rendering toggle ─────────────────────────────────────────────────────
+    btnRendering.addEventListener('click', () => {
+      const isSharp = canvas.classList.toggle('sharp');
+      btnRendering.textContent = isSharp ? 'Sharp' : 'Smooth';
+      btnRendering.classList.toggle('sharp', isSharp);
+    });
+
+    // Mouse wheel zoom
+    container.addEventListener('wheel', e => {
+      if (!frames.length) return;
+      e.preventDefault();
+      const rect   = container.getBoundingClientRect();
+      const cx     = e.clientX - rect.left;
+      const cy     = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
+      zoomAt(cx, cy, factor);
+    }, { passive: false });
+
+    // ── Pan ──────────────────────────────────────────────────────────────────
+    container.addEventListener('pointerdown', e => {
+      if (!frames.length) return;
+      dragging = true;
+      dragStart = { x: e.clientX, y: e.clientY };
+      panStart  = { x: panX, y: panY };
+      container.classList.add('dragging');
+      container.setPointerCapture(e.pointerId);
+    });
+
+    container.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      panX = panStart.x + (e.clientX - dragStart.x);
+      panY = panStart.y + (e.clientY - dragStart.y);
+      applyTransform();
+    });
+
+    container.addEventListener('pointerup',    () => { dragging = false; container.classList.remove('dragging'); });
+    container.addEventListener('pointercancel',() => { dragging = false; container.classList.remove('dragging'); });
+
+    // ── File loading ─────────────────────────────────────────────────────────
+    function readFile(file) {
+      if (!file || !file.name.toLowerCase().endsWith('.gif')) {
+        alert('Please select a GIF file.');
+        return;
+      }
+      pause();
+      frames = [];
+      frameData = [];
+      overlay.style.display = 'flex';
+      filenameEl.textContent = file.name;
+      const reader = new FileReader();
+      reader.onload = e => loadGif(e.target.result);
+      reader.readAsArrayBuffer(file);
+    }
+
+    fileInput.addEventListener('change', e => {
+      if (e.target.files[0]) readFile(e.target.files[0]);
+    });
+
+    // Drag & drop
+    document.addEventListener('dragover',  e => { e.preventDefault(); document.body.classList.add('drag-over'); });
+    document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag-over'); });
+    document.addEventListener('drop', e => {
+      e.preventDefault();
+      document.body.classList.remove('drag-over');
+      const file = e.dataTransfer.files[0];
+      if (file) readFile(file);
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', e => {
+      if (!frames.length) return;
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      switch (e.key) {
+        case ' ':
+          e.preventDefault();
+          playing ? pause() : play();
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          btnNext.click();
+          break;
+        case 'ArrowLeft':
+          e.preventDefault();
+          btnPrev.click();
+          break;
+        case '=': case '+':
+          btnZoomIn.click();
+          break;
+        case '-': case '_':
+          btnZoomOut.click();
+          break;
+        case '0':
+          fitToContainer();
+          break;
+      }
+    });
+
+    // Resize: refit if at default zoom
+    const ro = new ResizeObserver(() => {
+      if (!frames.length) return;
+      fitToContainer();
+    });
+    ro.observe(container);
+  })();
+  </script>
+</body>
+</html>
